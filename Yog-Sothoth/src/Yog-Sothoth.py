@@ -46,7 +46,7 @@ async def on_message(message):
         await message.channel.send("外宇宙♡")
         return
 
-    if re.search(r"(?:何|なに)して", message.content) and re.search(r"(?:？|\?)"):
+    if re.search(r"(?:何|なに)して", message.content) and re.search(r"(?:？|\?)", message.content):
         await message.channel.send("いまね、全宇宙を同時観測中！")
         return
 
