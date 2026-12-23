@@ -1,10 +1,3 @@
-"""/readlog: Discordのチャンネル・スレッドの履歴を、Markdownと添付ファイルのzipにまとめ、
-Mekhane上のダウンロードリンク（Tailscale内だけで開ける）をDMで返すスラッシュコマンド。
-
-- コマンドは、botとのDMでだけ使える。
-- 使った人が、取得先のチャンネルを読める権限（表示とメッセージ履歴の閲覧）を持つときだけ取得する。
-- 使い方：Yog-Sothoth.py から setup_readlog(client) を1回呼ぶ。
-"""
 import asyncio
 import logging
 import os
