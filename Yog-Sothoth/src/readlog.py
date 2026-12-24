@@ -26,7 +26,8 @@ UTC = ZoneInfo("UTC")
 DISCORD_EPOCH = datetime(2015, 1, 1, tzinfo=UTC)
 
 PORT = int(os.getenv("READLOG_PORT", "8080"))
-TTL_SECONDS = int(os.getenv("READLOG_TTL", "3600"))
+TTL_SECONDS = int(os.getenv("READLOG_TTL", "1800"))
+MAX_DOWNLOADS = int(os.getenv("READLOG_MAX_DOWNLOADS", "3"))
 MAX_MESSAGES = int(os.getenv("READLOG_MAX_MESSAGES", "50000"))
 MAX_ATTACHMENT_BYTES = int(os.getenv("READLOG_MAX_ATTACHMENT_MB", "25")) * 1024 * 1024
 WORK_DIR = Path(os.getenv("READLOG_WORK_DIR", str(Path.home() / "readlog_tmp")))
@@ -228,6 +229,7 @@ class Item:
     path: Path
     name: str
     expires: float
+    downloads: int = 0
 
 
 def find_tailscale_ip() -> Optional[str]:
@@ -288,8 +290,18 @@ class DownloadServer:
 
     async def _handle(self, request: web.Request) -> web.StreamResponse:
         item = self.items.get(request.match_info["token"])
-        if item is None or item.expires <= time.time() or not item.path.exists():
+        if (
+            item is None
+            or item.expires <= time.time()
+            or item.downloads >= MAX_DOWNLOADS
+            or not item.path.exists()
+        ):
             raise web.HTTPNotFound()
+        if request.method == "GET":
+            item.downloads += 1
+            if item.downloads >= MAX_DOWNLOADS:
+                # 回数の上限に達したら、配信中のものが終わるくらいの猶予を置いて、期限を早める
+                item.expires = min(item.expires, time.time() + 300)
         return web.FileResponse(
             item.path,
             headers={
@@ -358,6 +370,10 @@ class Resolver:
             for ch in guild.text_channels:
                 if can_read(ch, member) and can_read(ch, guild.me):
                     result.append((guild, ch))
+            # ボイスチャンネル（ステージ含む）に付いているテキストチャット
+            for ch in (*guild.voice_channels, *guild.stage_channels):
+                if can_read(ch, member) and can_read(ch, guild.me):
+                    result.append((guild, ch))
             for th in guild.threads:
                 if th.parent is not None and can_read(th, member) and can_read(th, guild.me):
                     result.append((guild, th))
@@ -367,6 +383,8 @@ class Resolver:
     def label(guild: discord.Guild, target) -> str:
         if isinstance(target, discord.Thread):
             text = f"{guild.name} / #{target.parent.name} › {target.name}"
+        elif isinstance(target, (discord.VoiceChannel, discord.StageChannel)):
+            text = f"{guild.name} / 🔊 {target.name}"
         else:
             text = f"{guild.name} / #{target.name}"
         return text[:100]
@@ -386,7 +404,7 @@ class Resolver:
                     target = await self.client.fetch_channel(int(m.group(1)))
                 except (discord.NotFound, discord.Forbidden):
                     target = None
-            if not isinstance(target, (discord.TextChannel, discord.Thread)):
+            if not isinstance(target, (discord.TextChannel, discord.Thread, discord.VoiceChannel, discord.StageChannel)):
                 raise UserError("指定されたチャンネルまたはスレッドが見つかりません。")
             return await self._checked(user, target)
 
@@ -635,7 +653,7 @@ def setup_readlog(client: discord.Client) -> app_commands.CommandTree:
                     note = "Tailscaleに接続した端末だけで開けます。"
                 await _send(
                     interaction,
-                    f"{head}\n{url}\n有効期限：{until}まで（約{TTL_SECONDS // 60}分）。{note}{tail}",
+                    f"{head}\n{url}\n有効期限：{until}まで（約{TTL_SECONDS // 60}分、{MAX_DOWNLOADS}回まで）。{note}{tail}",
                 )
             except UserError as e:
                 await _send(interaction, str(e))
